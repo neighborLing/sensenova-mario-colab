@@ -256,25 +256,32 @@ class SenseNovaMarioAgent:
             }
         }
 
-        if detect_boxes:
-            questions["mario_box"] = {
-                "type": "bbox",
-                "image": curr_img_idx,
-                "instructions": "Mario, the player character wearing a red hat/shirt",
-            }
-            questions["hazard_box"] = {
-                "type": "bbox",
-                "image": curr_img_idx,
-                "instructions": (
-                    "The nearest obstacle or enemy ahead to the right of Mario "
-                    "(such as a green pipe, brown Goomba enemy, or bottomless pit)"
-                ),
-            }
-
         return {
             "images": images,
             "state": state,
             "questions": questions,
+        }
+
+    def build_bbox_payload(self, curr_frame: np.ndarray) -> dict[str, Any]:
+        """Build a dedicated single-image payload for bbox tasks (`len(images) == 1`, `image == 0`)."""
+        return {
+            "images": [frame_to_data_url(curr_frame)],
+            "state": "NES Super Mario Bros screenshot <image:1>.",
+            "questions": {
+                "mario_box": {
+                    "type": "bbox",
+                    "image": 0,
+                    "instructions": "Mario, the player character wearing a red hat/shirt",
+                },
+                "hazard_box": {
+                    "type": "bbox",
+                    "image": 0,
+                    "instructions": (
+                        "The nearest obstacle or enemy ahead to the right of Mario "
+                        "(such as a green pipe, brown Goomba enemy, or bottomless pit)"
+                    ),
+                },
+            },
         }
 
     def decide(
@@ -287,21 +294,23 @@ class SenseNovaMarioAgent:
         stuck_steps: int = 0,
         detect_boxes: bool = False,
     ) -> DecisionResult:
-        """Run a single forward pass of SenseNova-Decision-4B and return the chosen action."""
+        """Run SenseNova-Decision-4B single-forward-pass inference and return the chosen action."""
         payload = self.build_payload(
             curr_frame,
             prev_frame,
             info=info,
             last_action=last_action,
             stuck_steps=stuck_steps,
-            detect_boxes=detect_boxes,
+            detect_boxes=False,
         )
 
         t0 = time.perf_counter()
         result = self.predictor.predict(payload)
-        latency_ms = (time.perf_counter() - t0) * 1000.0
+        action_latency_ms = (time.perf_counter() - t0) * 1000.0
 
-        answers = result.get("answers", {})
+        answers = dict(result.get("answers", {}))
+        input_tokens = int(result.get("usage", {}).get("input_tokens", 0))
+
         action_ans = answers.get("action", {})
         chosen = str(action_ans.get("choice", "right_run"))
         probs = {k: float(action_ans.get("probabilities", {}).get(k, 0.0)) for k in ACTION_KEYS}
@@ -314,25 +323,29 @@ class SenseNovaMarioAgent:
             override_reason = f"anti-stuck ({stuck_steps} steps)"
 
         mario_box = None
-        if "mario_box" in answers and isinstance(answers["mario_box"].get("bbox"), dict):
-            mario_box = {
-                **answers["mario_box"]["bbox"],
-                "confidence": float(answers["mario_box"].get("confidence", 0.0)),
-            }
-
         hazard_box = None
-        if "hazard_box" in answers and isinstance(answers["hazard_box"].get("bbox"), dict):
-            hazard_box = {
-                **answers["hazard_box"]["bbox"],
-                "confidence": float(answers["hazard_box"].get("confidence", 0.0)),
-            }
+        if detect_boxes:
+            bbox_res = self.predictor.predict(self.build_bbox_payload(curr_frame))
+            bbox_answers = bbox_res.get("answers", {})
+            answers.update(bbox_answers)
+            input_tokens += int(bbox_res.get("usage", {}).get("input_tokens", 0))
+            if "mario_box" in bbox_answers and isinstance(bbox_answers["mario_box"].get("bbox"), dict):
+                mario_box = {
+                    **bbox_answers["mario_box"]["bbox"],
+                    "confidence": float(bbox_answers["mario_box"].get("confidence", 0.0)),
+                }
+            if "hazard_box" in bbox_answers and isinstance(bbox_answers["hazard_box"].get("bbox"), dict):
+                hazard_box = {
+                    **bbox_answers["hazard_box"]["bbox"],
+                    "confidence": float(bbox_answers["hazard_box"].get("confidence", 0.0)),
+                }
 
         return DecisionResult(
             action=chosen,
             confidence=confidence,
             probabilities=probs,
-            latency_ms=latency_ms,
-            input_tokens=int(result.get("usage", {}).get("input_tokens", 0)),
+            latency_ms=action_latency_ms,
+            input_tokens=input_tokens,
             mario_box=mario_box,
             hazard_box=hazard_box,
             override_reason=override_reason,
