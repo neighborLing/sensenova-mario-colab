@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+models/
+outputs/
+SenseNova-Decision/
+*.mp4
+*.gguf
+*.safetensors
+.ipynb_checkpoints/
