@@ -144,30 +144,66 @@ class StepSummary:
     stuck_steps: int = 0
 
 
+_BUTTON_BITS: dict[str, int] = {
+    "right": 0b10000000,
+    "left": 0b01000000,
+    "down": 0b00100000,
+    "up": 0b00010000,
+    "start": 0b00001000,
+    "select": 0b00000100,
+    "B": 0b00000010,
+    "A": 0b00000001,
+    "NOOP": 0b00000000,
+}
+
+_ROM_MODES = ("vanilla", "downsample", "pixel", "rectangle")
+
+
+def _buttons_to_byte(buttons: list[str]) -> int:
+    value = 0
+    for btn in buttons:
+        value |= _BUTTON_BITS[btn]
+    return value
+
+
+def _parse_mario_env_id(env_id: str) -> dict[str, Any]:
+    """Parse standard gym-super-mario-bros env IDs into SuperMarioBrosEnv kwargs."""
+    import re
+
+    m = re.fullmatch(r"SuperMarioBros(2)?(?:-(\d+)-(\d+))?-v([0-3])", env_id.strip())
+    if not m:
+        return {"rom_mode": "vanilla", "lost_levels": False, "target": (1, 1)}
+    is_lost = m.group(1) == "2"
+    target = (int(m.group(2)), int(m.group(3))) if m.group(2) and m.group(3) else None
+    rom_mode = _ROM_MODES[int(m.group(4))]
+    return {"rom_mode": rom_mode, "lost_levels": is_lost, "target": target}
+
+
 class MarioGameEnv:
-    """Clean, Colab-safe Super Mario Bros environment with macro action execution."""
+    """Clean, Colab-safe Super Mario Bros environment with macro action execution.
+
+    Instantiates `SuperMarioBrosEnv` directly and sends raw NES joypad bitmasks,
+    completely bypassing `gym.make()` / `PassiveEnvChecker` / `JoypadSpace` so
+    `gym` vs `gymnasium` space-type mismatches never occur on Colab Python 3.13.
+    """
 
     def __init__(self, env_id: str = "SuperMarioBros-1-1-v0") -> None:
         patch_nes_numpy2()
 
         import warnings
-        import gym_super_mario_bros
-        from nes_py.wrappers import JoypadSpace
+        from gym_super_mario_bros.smb_env import SuperMarioBrosEnv
 
         self.env_id = env_id
+        kwargs = _parse_mario_env_id(env_id)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            try:
-                raw_env = gym_super_mario_bros.make(
-                    env_id, apply_api_compatibility=True, render_mode="rgb_array"
-                )
-            except TypeError:
-                raw_env = gym_super_mario_bros.make(env_id)
+            self.env = SuperMarioBrosEnv(**kwargs)
 
-        self.env = JoypadSpace(raw_env, JOYPAD_MOVEMENTS)
-        self._action_to_idx = {k: i for i, k in enumerate(ACTION_KEYS)}
-        self._right_only_idx = len(ACTION_KEYS)
-        self._noop_idx = self._action_to_idx["wait"]
+        self._action_to_byte = {
+            k: _buttons_to_byte(MARIO_ACTIONS[k]["buttons"]) for k in ACTION_KEYS
+        }
+        self._right_only_byte = _buttons_to_byte(["right"])
+        self._noop_byte = _buttons_to_byte(["NOOP"])
 
         self.last_info: dict[str, Any] = {}
         self.last_x: int = 0
@@ -191,7 +227,7 @@ class MarioGameEnv:
     def reset(self) -> tuple[np.ndarray, dict[str, Any]]:
         obs, info = self._unpack_reset(self.env.reset())
         # Step 1 NOOP frame so `info` is populated with x_pos, y_pos, time, etc.
-        obs, _, _, info = self._unpack_step(self.env.step(self._noop_idx))
+        obs, _, _, info = self._unpack_step(self.env.step(self._noop_byte))
         self.last_frame = obs
         self.last_info = info
         self.last_x = int(info.get("x_pos", 0))
@@ -207,17 +243,17 @@ class MarioGameEnv:
         record_every: int = 2,
     ) -> StepSummary:
         """Execute a macro action over multiple NES frames with proper jump release."""
-        if action_name not in self._action_to_idx:
+        if action_name not in self._action_to_byte:
             action_name = "right_run"
 
         spec = MARIO_ACTIONS[action_name]
-        action_idx = self._action_to_idx[action_name]
+        action_byte = self._action_to_byte[action_name]
         hold_frames = max(2, int(round(spec["hold_frames"] * frame_scale)))
         release_tail = int(spec["release_tail"])
         active_frames = max(1, hold_frames - release_tail)
 
         # Tail action releases 'A' while preserving horizontal momentum if moving right.
-        tail_idx = self._right_only_idx if "right" in spec["buttons"] else self._noop_idx
+        tail_byte = self._right_only_byte if "right" in spec["buttons"] else self._noop_byte
 
         prev_x = int(self.last_info.get("x_pos", self.last_x))
         total_reward = 0.0
@@ -227,8 +263,8 @@ class MarioGameEnv:
         info = self.last_info
 
         for f_idx in range(hold_frames):
-            btn_idx = action_idx if f_idx < active_frames else tail_idx
-            obs, reward, done, info = self._unpack_step(self.env.step(btn_idx))
+            btn_byte = action_byte if f_idx < active_frames else tail_byte
+            obs, reward, done, info = self._unpack_step(self.env.step(btn_byte))
             total_reward += reward
             if f_idx % max(1, record_every) == 0 or done or f_idx == hold_frames - 1:
                 frames.append(obs)
