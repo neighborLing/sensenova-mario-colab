@@ -19,17 +19,17 @@
 
 1. 点击上方 **Open in Colab** 按钮打开 [`sensenova_mario_colab.ipynb`](sensenova_mario_colab.ipynb)。
 2. 在 Colab 顶部菜单确认开启 GPU：**代码执行程序 -> 更改运行时类型 -> T4 GPU**。
-3. 依次运行 Notebook 中的 1~7 号单元格即可体验超级玛丽单帧诊断与 HUD 视频回放；也可以在加载完模型（1~4 号单元格）后直接跳到 **8️⃣ 上传 LOL 截图** 体验英雄联盟敌人位置自动标注！
+3. 依次运行 Notebook 中的 1~7 号单元格即可体验超级玛丽单帧诊断与 HUD 视频回放；也可以在加载完模型（1~4 号单元格）后直接跳到 **8️⃣ 上传 LOL 视频** 自动逐帧标注敌人位置并导出 MP4（以及 **9️⃣ 视频事件时间段定位**）！
 
 ## 📁 项目结构
 
 ```text
 sensenova-mario-colab/
-├── sensenova_mario_colab.ipynb   # Google Colab 一键运行主 Notebook（含超级玛丽 + LOL 敌人定位）
+├── sensenova_mario_colab.ipynb   # Google Colab 一键运行主 Notebook（超级玛丽 + LOL 视频敌人定位）
 ├── src/
 │   ├── mario_env.py              # Super Mario 环境封装 + NumPy 2.x 兼容补丁 + 宏动作控制
 │   ├── sensenova_agent.py        # SenseNova-Decision-4B T4/L4/A100 自适应加载器与决策 Agent
-│   ├── lol_detector.py           # LOL 截图敌方英雄空间定位与高清标注渲染
+│   ├── lol_detector.py           # LOL 视频/截图敌方英雄空间定位、MP4 标注导出与时序定位
 │   └── visualizer.py             # 实时概率条 / 检测框 HUD 渲染与 MP4 视频导出
 └── README.md
 ```
