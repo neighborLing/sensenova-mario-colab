@@ -122,7 +122,7 @@ class LolEnemyDetector:
         detect_second_enemy: bool = True,
         detect_ally: bool = True,
     ) -> dict[str, Any]:
-        """Build a dedicated single-image payload with binary presence check + bbox heads."""
+        """Build a dedicated single-image payload with noul presence check + bbox heads."""
         data_url = _pil_to_data_url(img, quality=92)
         state = (
             "League of Legends (LOL) gameplay screenshot <image:1>. "
@@ -134,11 +134,15 @@ class LolEnemyDetector:
 
         questions: dict[str, Any] = {
             "has_enemy": {
-                "type": "binary",
+                "type": "noul",
                 "instructions": (
                     "Is there at least one visible enemy champion (with a red health bar) "
                     "on the main battlefield in this League of Legends screenshot?"
                 ),
+                "criteria": {
+                    "true": "Yes",
+                    "false": "No",
+                },
             },
             "enemy_1": {
                 "type": "bbox",
@@ -215,8 +219,11 @@ class LolEnemyDetector:
         has_enemy_ans = answers.get("has_enemy", {})
         has_enemy_prob = float(
             has_enemy_ans.get(
-                "probability",
-                has_enemy_ans.get("probabilities", {}).get("true", 0.0),
+                "noul",
+                has_enemy_ans.get(
+                    "probability",
+                    has_enemy_ans.get("probabilities", {}).get("true", 0.0),
+                ),
             )
         )
 
